@@ -26,7 +26,7 @@ func GetFullDecision(ctx *Context) (*FullDecision, error) {
 				log.Printf("⚠️  数据录制失败: %v", err)
 			}
 		}
-		if isStrategyV(ctx) {
+		if isStrategyV(ctx) || ctx.StrategyAScan != nil {
 			defer recordContext()
 		} else {
 			recordContext()
@@ -59,10 +59,16 @@ func GetFullDecision(ctx *Context) (*FullDecision, error) {
 		return buildNoMarketDataSkipDecision(ctx, strategy.Name()), nil
 	}
 
+	if ctx.StrategyAScan != nil && strategy.Name() == "A" {
+		ctx.FlatScan = ctx.StrategyAScan.evaluate(ctx, time.Now())
+		if ctx.FlatScan != nil && ctx.FlatScan.Skipped {
+			return flatScanSkipDecision("a", ctx.FlatScan), nil
+		}
+	}
 	if isStrategyV(ctx) {
 		ctx.FlatScan = evaluateFlatScan(ctx)
 		if ctx.FlatScan != nil && ctx.FlatScan.Skipped {
-			return flatScanSkipDecision(ctx.FlatScan), nil
+			return flatScanSkipDecision("v", ctx.FlatScan), nil
 		}
 		for _, detailed := range []bool{true, false} {
 			for _, data := range ctx.MarketDataMap {
@@ -157,7 +163,7 @@ func shouldSkipLLMNoMarketData(ctx *Context) bool {
 	if ctx == nil {
 		return false
 	}
-	if len(ctx.Positions) > 0 {
+	if len(ctx.Positions) > 0 || (ctx.StrategyAScan != nil && ctx.PositionsUnconfirmed) {
 		return false
 	}
 	if len(ctx.CandidateCoins) > 0 {
@@ -332,6 +338,7 @@ func fetchMarketDataForContext(ctx *Context) error {
 		positionSymbols[pos.Symbol] = true
 	}
 
+	strictScan := ctx.StrategyAScan != nil && len(ctx.Positions) == 0 && !ctx.PositionsUnconfirmed
 	shortTermMode := isStrategyV(ctx)
 	shortTermHeavySymbols := selectShortTermHeavySymbols(ctx, symbolSet, 5)
 	ctx.flatScanDataIncomplete = false
@@ -352,10 +359,10 @@ func fetchMarketDataForContext(ctx *Context) error {
 			data, err = market.GetClosedWithOptions(symbol, opt)
 		} else {
 			// ✅ 非 StrategyV 继续使用轻量市场数据（默认10根3m序列），避免影响正在运行的 StrategyA/B。
-			data, err = market.Get(symbol)
+			data, err = market.GetWithOptions(symbol, market.FetchOptions{IncludeStrategyAScan: strictScan})
 		}
 		if err != nil {
-			if shortTermMode && shortTermHeavySymbols[symbol] {
+			if strictScan || (shortTermMode && shortTermHeavySymbols[symbol]) {
 				ctx.flatScanDataIncomplete = true
 			}
 			// 单个币种失败不影响整体，记录错误
@@ -368,6 +375,9 @@ func fetchMarketDataForContext(ctx *Context) error {
 		// 但现有持仓必须保留（需要决策是否平仓）
 		isExistingPosition := positionSymbols[symbol]
 		if !isExistingPosition && data.OpenInterest != nil && data.CurrentPrice > 0 {
+			if strictScan && data.OpenInterest.Latest <= 0 {
+				ctx.flatScanDataIncomplete = true
+			}
 			oiValue := data.OpenInterest.Latest * data.CurrentPrice
 			oiValueInMillions := oiValue / 1_000_000
 			minOI := ctx.MinOIValueMillions

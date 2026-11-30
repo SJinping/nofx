@@ -72,6 +72,7 @@ type TraderConfig struct {
 
 	// 最小开仓名义金额（USDT）。省略或为 0 时使用默认 50。
 	MinPositionSizeUSD             float64 `json:"min_position_size_usd,omitempty"`
+	FlatScanEnabled                *bool   `json:"flat_scan_enabled,omitempty"`
 	DisableStrategyVFlatScanFilter bool    `json:"disable_strategy_v_flat_scan_filter,omitempty"`
 
 	// 新增：Prompt策略选择（A 或 B）
@@ -79,6 +80,14 @@ type TraderConfig struct {
 
 	// 高峰时段暂停（节省 API 费用）
 	PeakHourPause *PeakHourPauseConfig `json:"peak_hour_pause,omitempty"`
+}
+
+// EffectiveFlatScanEnabled preserves V's legacy default for existing configurations.
+func (cfg TraderConfig) EffectiveFlatScanEnabled() bool {
+	if cfg.FlatScanEnabled != nil {
+		return *cfg.FlatScanEnabled
+	}
+	return strings.EqualFold(strings.TrimSpace(cfg.PromptStrategy), "V") && !cfg.DisableStrategyVFlatScanFilter
 }
 
 // PeakHourPauseConfig 高峰时段暂停配置

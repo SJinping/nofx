@@ -98,7 +98,7 @@ func (tm *TraderManager) AddTrader(cfg config.TraderConfig, coinPoolURL string, 
 		AssumedSlippageRate:              assumedSlippage,
 		MinRiskReward:                    cfg.MinRiskReward,
 		MinPositionSizeUSD:               cfg.MinPositionSizeUSD,
-		DisableStrategyVFlatScanFilter:   cfg.DisableStrategyVFlatScanFilter,
+		FlatScanEnabled:                  cfg.EffectiveFlatScanEnabled(),
 		StopLossDistance:                 convertStopLossDistanceConfig(stopLossDistCfg),
 		AutoTakeProfit:                   convertAutoTakeProfitConfig(autoTPCfg),
 		PositionRisk:                     convertPositionRiskConfig(positionRiskCfg),
@@ -199,8 +199,8 @@ func (tm *TraderManager) GetRuntimeConfig(traderID string) (map[string]trader.Ru
 
 // UpdateRuntimeConfig 更新运行时配置（traderID为空时更新所有trader），并持久化到 config.json
 func (tm *TraderManager) UpdateRuntimeConfig(traderID string, patch trader.RuntimeConfigPatch) error {
-	tm.mu.RLock()
-	defer tm.mu.RUnlock()
+	tm.mu.Lock()
+	defer tm.mu.Unlock()
 
 	// 记录变更前的快照（用于审计日志）
 	targetID := traderID
@@ -218,6 +218,16 @@ func (tm *TraderManager) UpdateRuntimeConfig(traderID string, patch trader.Runti
 		}
 	}
 
+	// A switch update is acknowledged only after it can survive a restart.
+	if patch.FlatScanEnabled != nil {
+		if traderID != "" && tm.traders[traderID] == nil {
+			return fmt.Errorf("trader ID '%s' 不存在", traderID)
+		}
+		if err := tm.persistConfigPatch(patch, traderID); err != nil {
+			tm.writeConfigChangeLog(targetID, patch, beforeSnaps, beforeSnaps, err)
+			return err
+		}
+	}
 	// 应用变更
 	if traderID != "" {
 		t, exists := tm.traders[traderID]
@@ -244,7 +254,10 @@ func (tm *TraderManager) UpdateRuntimeConfig(traderID string, patch trader.Runti
 	}
 
 	// 持久化到 config.json
-	persistErr := tm.persistConfigPatch(patch, traderID)
+	var persistErr error
+	if patch.FlatScanEnabled == nil {
+		persistErr = tm.persistConfigPatch(patch, traderID)
+	}
 	if persistErr != nil {
 		log.Printf("⚠️  运行时配置已生效，但持久化到 %s 失败: %v", tm.configFilePath, persistErr)
 	}
@@ -258,6 +271,9 @@ func (tm *TraderManager) UpdateRuntimeConfig(traderID string, patch trader.Runti
 // persistConfigPatch 将 patch 中变更的字段写回 config.json（read-modify-write）
 func (tm *TraderManager) persistConfigPatch(patch trader.RuntimeConfigPatch, traderID string) error {
 	if tm.configFilePath == "" {
+		if patch.FlatScanEnabled != nil {
+			return fmt.Errorf("无法持久化筛选开关：无配置文件路径")
+		}
 		return nil // 无配置文件路径，跳过持久化
 	}
 
@@ -445,7 +461,8 @@ func (tm *TraderManager) persistConfigPatch(patch trader.RuntimeConfigPatch, tra
 	}
 
 	// scan_interval_minutes 是 per-trader 字段，更新 traders 数组中对应的条目
-	if patch.ScanIntervalMin != nil {
+	if patch.ScanIntervalMin != nil || patch.FlatScanEnabled != nil {
+		matched := false
 		if traders, ok := raw["traders"].([]interface{}); ok {
 			for _, t := range traders {
 				traderMap, ok := t.(map[string]interface{})
@@ -454,9 +471,18 @@ func (tm *TraderManager) persistConfigPatch(patch trader.RuntimeConfigPatch, tra
 				}
 				id, _ := traderMap["id"].(string)
 				if traderID == "" || id == traderID {
-					traderMap["scan_interval_minutes"] = *patch.ScanIntervalMin
+					matched = true
+					if patch.ScanIntervalMin != nil {
+						traderMap["scan_interval_minutes"] = *patch.ScanIntervalMin
+					}
+					if patch.FlatScanEnabled != nil {
+						traderMap["flat_scan_enabled"] = *patch.FlatScanEnabled
+					}
 				}
 			}
+		}
+		if patch.FlatScanEnabled != nil && !matched {
+			return fmt.Errorf("配置文件中找不到 trader %q", traderID)
 		}
 	}
 
@@ -546,12 +572,52 @@ func (tm *TraderManager) persistConfigPatch(patch trader.RuntimeConfigPatch, tra
 		return fmt.Errorf("序列化配置失败: %w", err)
 	}
 
-	if err := os.WriteFile(tm.configFilePath, append(out, '\n'), 0644); err != nil {
+	out = append(out, '\n')
+	if patch.FlatScanEnabled != nil {
+		err = writeConfigFile(tm.configFilePath, out)
+	} else {
+		err = os.WriteFile(tm.configFilePath, out, 0644)
+	}
+	if err != nil {
 		return fmt.Errorf("写入配置文件失败: %w", err)
 	}
 
 	log.Printf("💾 运行时配置变更已持久化到 %s", tm.configFilePath)
 	return nil
+}
+
+// Replace the complete JSON in one rename so an interrupted save cannot truncate credentials.
+func writeConfigFile(path string, data []byte) error {
+	target, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return err
+	}
+	info, err := os.Stat(target)
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() || info.Mode().Perm()&0222 == 0 {
+		return fmt.Errorf("配置文件不可写: %s", target)
+	}
+	f, err := os.CreateTemp(filepath.Dir(target), ".nofx-config-*.tmp")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	if _, err = f.Write(data); err == nil {
+		err = f.Chmod(info.Mode().Perm())
+	}
+	if err == nil {
+		err = f.Sync()
+	}
+	closeErr := f.Close()
+	if err != nil {
+		return err
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	return os.Rename(f.Name(), target)
 }
 
 // StartAll 启动所有trader
@@ -617,6 +683,8 @@ func (tm *TraderManager) GetAutoResume() bool {
 
 // SetAutoResume 更新 config.json 中的 auto_resume 字段
 func (tm *TraderManager) SetAutoResume(enabled bool) error {
+	tm.mu.Lock()
+	defer tm.mu.Unlock()
 	if tm.configFilePath == "" {
 		return fmt.Errorf("无配置文件路径")
 	}

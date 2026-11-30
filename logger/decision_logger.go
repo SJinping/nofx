@@ -18,7 +18,8 @@ import (
 
 // DecisionRecord 决策记录
 type DecisionRecord struct {
-	StrategyVFlatScan *StrategyVFlatScan `json:"strategy_v_flat_scan,omitempty"`
+	StrategyAFlatScan *FlatScanResult    `json:"strategy_a_flat_scan,omitempty"`
+	StrategyVFlatScan *FlatScanResult    `json:"strategy_v_flat_scan,omitempty"`
 	Timestamp         time.Time          `json:"timestamp"`       // 决策时间
 	CycleNumber       int                `json:"cycle_number"`    // 周期编号
 	InputPrompt       string             `json:"input_prompt"`    // 发送给AI的输入prompt
@@ -75,7 +76,7 @@ type DecisionAction struct {
 	Error                  string                         `json:"error"`                     // 错误信息
 }
 
-type StrategyVFlatScan struct {
+type FlatScanResult struct {
 	Skipped bool     `json:"skipped"`
 	Reason  string   `json:"reason"`
 	Checked int      `json:"checked_symbols"`

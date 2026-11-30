@@ -185,10 +185,11 @@ type Context struct {
 	PaperTradingMode bool `json:"-"`
 
 	// 当前 trader 的最小净风险回报比（<=0 时使用 DefaultMinRiskReward）
-	MinRiskReward                  float64                   `json:"-"`
-	MinPositionSizeUSD             float64                   `json:"-"`
-	DisableStrategyVFlatScanFilter bool                      `json:"-"`
-	FlatScan                       *logger.StrategyVFlatScan `json:"-"`
+	MinRiskReward                  float64                `json:"-"`
+	MinPositionSizeUSD             float64                `json:"-"`
+	StrategyAScan                  *StrategyAScanState    `json:"-"`
+	DisableStrategyVFlatScanFilter bool                   `json:"-"`
+	FlatScan                       *logger.FlatScanResult `json:"-"`
 	flatScanDataIncomplete         bool
 	PositionsUnconfirmed           bool `json:"-"`
 

@@ -175,6 +175,7 @@ func newHTTPClient() *http.Client {
 
 // Data 市场数据结构
 type Data struct {
+	StrategyAScan     *StrategyAScanWindow `json:"strategy_a_scan_window,omitempty"`
 	Symbol            string
 	CurrentPrice      float64
 	PriceChange1h     float64 // 1小时价格变化百分比
@@ -289,6 +290,7 @@ func Get(symbol string) (*Data, error) {
 // FetchOptions 控制市场数据拉取与输出数据体积
 // 注意：用于 prompt 的“重数据”应只在 TopN 场景启用，避免 prompt 膨胀。
 type FetchOptions struct {
+	IncludeStrategyAScan bool
 	// IntradayOutputPoints：输出到 prompt 的3分钟序列点数（例如 10 或 20）
 	IntradayOutputPoints int
 
@@ -324,6 +326,7 @@ func GetWithOptions(symbol string, opt FetchOptions) (*Data, error) {
 	need3m := maxInt(80, outPts+60)
 
 	// 获取3分钟K线数据
+	asOf := time.Now()
 	klines3m, err := GetKlines(symbol, "3m", need3m)
 	if err != nil {
 		return nil, fmt.Errorf("获取3分钟K线失败: %v", err)
@@ -335,6 +338,9 @@ func GetWithOptions(symbol string, opt FetchOptions) (*Data, error) {
 		return nil, fmt.Errorf("获取4小时K线失败: %v", err)
 	}
 
+	if len(klines3m) == 0 || len(klines4h) == 0 {
+		return nil, fmt.Errorf("%s 行情K线为空", symbol)
+	}
 	// 计算当前指标 (基于3分钟最新数据)
 	currentPrice := klines3m[len(klines3m)-1].Close
 	currentEMA20 := calculateEMA(klines3m, 20)
@@ -396,7 +402,12 @@ func GetWithOptions(symbol string, opt FetchOptions) (*Data, error) {
 		}
 	}
 
+	var scan *StrategyAScanWindow
+	if opt.IncludeStrategyAScan {
+		scan = strategyAScanWindow(klines3m, klines4h, len(intradayData.MidPrices), asOf)
+	}
 	return &Data{
+		StrategyAScan:     scan,
 		Symbol:            symbol,
 		CurrentPrice:      currentPrice,
 		PriceChange1h:     priceChange1h,

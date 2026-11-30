@@ -48,7 +48,7 @@ func TestStrategyVFlatScan(t *testing.T) {
 }
 
 func TestFlatScanSkipDoesNotReportModelUsage(t *testing.T) {
-	got := flatScanSkipDecision(evaluateFlatScan(&Context{}))
+	got := flatScanSkipDecision("v", evaluateFlatScan(&Context{}))
 	if got.LLMUsage != nil || got.LLMCostUSDT != 0 || len(got.Decisions) != 1 || got.Decisions[0].Action != ActionWait {
 		t.Fatalf("unexpected skip decision: %+v", got)
 	}

@@ -9,14 +9,14 @@ import (
 	"time"
 )
 
-func evaluateFlatScan(ctx *Context) *logger.StrategyVFlatScan {
+func evaluateFlatScan(ctx *Context) *logger.FlatScanResult {
 	if len(ctx.Positions) > 0 || ctx.DisableStrategyVFlatScanFilter {
 		return nil
 	}
 	if ctx.PositionsUnconfirmed {
-		return &logger.StrategyVFlatScan{Reason: "positions_unconfirmed"}
+		return &logger.FlatScanResult{Reason: "positions_unconfirmed"}
 	}
-	result := &logger.StrategyVFlatScan{Reason: "signal"}
+	result := &logger.FlatScanResult{Reason: "signal"}
 	incomplete := ctx.flatScanDataIncomplete
 	for symbol, data := range ctx.MarketDataMap {
 		long, short, usable := shortTermScanSignals(data)
@@ -94,11 +94,11 @@ func shortTermScanSignals(data *market.Data) (long, short, usable bool) {
 	return loud && b.Closes[k] > high || up, loud && b.Closes[k] < low || down, true
 }
 
-func flatScanSkipDecision(scan *logger.StrategyVFlatScan) *FullDecision {
-	const source = "system_skip_strategy_v_flat_scan"
+func flatScanSkipDecision(strategy string, scan *logger.FlatScanResult) *FullDecision {
+	source := "system_skip_strategy_" + strategy + "_flat_scan"
 	reason := fmt.Sprintf("%s: %s, checked_symbols=%d, llm_called=false", source, scan.Reason, scan.Checked)
 	return &FullDecision{
-		UserPrompt: "(system_skip:strategy_v_flat_scan)",
+		UserPrompt: "(system_skip:strategy_" + strategy + "_flat_scan)",
 		CoTTrace:   reason,
 		Decisions:  []Decision{{Action: ActionWait, DecisionSource: source, Reasoning: reason}},
 		Timestamp:  time.Now(),

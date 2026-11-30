@@ -26,11 +26,11 @@ type RecordedContext struct {
 	OITopData  map[string]*OITopData   `json:"oi_top_data"`
 
 	// 配置和绩效
-	BTCETHLeverage     int                       `json:"btc_eth_leverage"`
-	AltcoinLeverage    int                       `json:"altcoin_leverage"`
-	MinPositionSizeUSD float64                   `json:"min_position_size_usd,omitempty"`
-	FlatScan           *logger.StrategyVFlatScan `json:"flat_scan,omitempty"`
-	Performance        *PerformanceSnapshot      `json:"performance,omitempty"`
+	BTCETHLeverage     int                    `json:"btc_eth_leverage"`
+	AltcoinLeverage    int                    `json:"altcoin_leverage"`
+	MinPositionSizeUSD float64                `json:"min_position_size_usd,omitempty"`
+	FlatScan           *logger.FlatScanResult `json:"flat_scan,omitempty"`
+	Performance        *PerformanceSnapshot   `json:"performance,omitempty"`
 }
 
 // PerformanceSnapshot 绩效快照（避免使用interface{}）

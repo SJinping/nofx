@@ -12,6 +12,7 @@ import (
 // RuntimeConfig 运行时可热更新的配置（线程安全）。
 // 交易循环每个周期通过 Get() 获取快照，API 层通过 Update() 修改。
 type RuntimeConfig struct {
+	flatScanEnabled                  bool
 	mu                               sync.RWMutex
 	btcETHLeverage                   int
 	altcoinLeverage                  int
@@ -58,6 +59,7 @@ type PeakHourPauseSnapshot struct {
 
 // RuntimeConfigSnapshot 运行时配置的只读快照（无锁，安全传递）
 type RuntimeConfigSnapshot struct {
+	FlatScanEnabled                  bool                            `json:"flat_scan_enabled"`
 	BTCETHLeverage                   int                             `json:"btc_eth_leverage"`
 	AltcoinLeverage                  int                             `json:"altcoin_leverage"`
 	AltcoinMaxPositionEquityMultiple float64                         `json:"altcoin_max_position_equity_multiple"`
@@ -86,6 +88,7 @@ type PeakHourPausePatch struct {
 
 // RuntimeConfigPatch 用于部分更新运行时配置（零值表示不修改）
 type RuntimeConfigPatch struct {
+	FlatScanEnabled                  *bool                            `json:"flat_scan_enabled,omitempty"`
 	BTCETHLeverage                   *int                             `json:"btc_eth_leverage,omitempty"`
 	AltcoinLeverage                  *int                             `json:"altcoin_leverage,omitempty"`
 	AltcoinMaxPositionEquityMultiple *float64                         `json:"altcoin_max_position_equity_multiple,omitempty"`
@@ -117,6 +120,7 @@ func NewRuntimeConfig(cfg AutoTraderConfig, aiClient *mcp.Client) *RuntimeConfig
 	}
 
 	return &RuntimeConfig{
+		flatScanEnabled:                  cfg.FlatScanEnabled,
 		btcETHLeverage:                   cfg.BTCETHLeverage,
 		altcoinLeverage:                  cfg.AltcoinLeverage,
 		altcoinMaxPositionEquityMultiple: altcoinMaxPositionEquityMultiple,
@@ -147,6 +151,7 @@ func (rc *RuntimeConfig) Get() RuntimeConfigSnapshot {
 	}
 
 	return RuntimeConfigSnapshot{
+		FlatScanEnabled:                  rc.flatScanEnabled,
 		BTCETHLeverage:                   rc.btcETHLeverage,
 		AltcoinLeverage:                  rc.altcoinLeverage,
 		AltcoinMaxPositionEquityMultiple: rc.altcoinMaxPositionEquityMultiple,
@@ -172,6 +177,9 @@ func (rc *RuntimeConfig) Update(patch RuntimeConfigPatch) (scanIntervalChanged b
 	rc.mu.Lock()
 	defer rc.mu.Unlock()
 
+	if patch.FlatScanEnabled != nil {
+		rc.flatScanEnabled = *patch.FlatScanEnabled
+	}
 	if patch.BTCETHLeverage != nil && *patch.BTCETHLeverage > 0 {
 		log.Printf("🔧 运行时配置更新: BTCETHLeverage %d → %d", rc.btcETHLeverage, *patch.BTCETHLeverage)
 		rc.btcETHLeverage = *patch.BTCETHLeverage

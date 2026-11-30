@@ -80,12 +80,12 @@ type AutoTraderConfig struct {
 	LeverageClip                     decision.LeverageClipConfig
 
 	// 风险控制（仅作为提示，AI可自主决定）
-	MaxDailyLoss                   float64       // 最大日亏损百分比（提示）
-	MaxDrawdown                    float64       // 最大回撤百分比（提示）
-	StopTradingTime                time.Duration // 触发风控后暂停时长
-	DisableStrategyVFlatScanFilter bool
-	MinPositionSizeUSD             float64 // 最小开仓名义金额，USDT
-	MinRiskReward                  float64 // 最小风险回报比
+	MaxDailyLoss       float64       // 最大日亏损百分比（提示）
+	MaxDrawdown        float64       // 最大回撤百分比（提示）
+	StopTradingTime    time.Duration // 触发风控后暂停时长
+	FlatScanEnabled    bool
+	MinPositionSizeUSD float64 // 最小开仓名义金额，USDT
+	MinRiskReward      float64 // 最小风险回报比
 
 	// 纸上交易模式
 	PaperTradingMode         bool     // 是否启用纸上交易模式（只做策略分析，不实际下单）
@@ -154,6 +154,7 @@ type AutoTrader struct {
 	positionFirstSeenTime map[string]int64            // 持仓首次出现时间 (symbol_side -> timestamp毫秒)
 	observedPositions     map[string]observedPosition // 上次成功读取到的持仓；用于对账交易所自行触发的条件单
 	autoDecisionState     decision.AutoDecisionState
+	strategyAScan         decision.StrategyAScanState
 	shortTermWatchlist    map[string]*decision.ShortTermWatchItem // StrategyV 专用轻量 watchlist，per-trader 隔离
 
 	// AI 客户端（每个 trader 独立实例）
@@ -1142,7 +1143,11 @@ func (at *AutoTrader) runCycle() error {
 	// 4. 调用AI获取完整决策
 	log.Println("🤖 正在分析行情并生成决策...")
 	engeinDecision, err := decision.GetFullDecision(ctx)
-	record.StrategyVFlatScan = ctx.FlatScan
+	if ctx.PromptStrategy.Name() == "A" {
+		record.StrategyAFlatScan = ctx.FlatScan
+	} else {
+		record.StrategyVFlatScan = ctx.FlatScan
+	}
 	at.mergeAutoStateObservations(ctx)
 
 	// 记录 LLM 调用费用（即使决策解析失败，token 已消耗）
@@ -1697,7 +1702,7 @@ func (at *AutoTrader) buildTradingContext() (*decision.Context, error) {
 		PaperTradingMode:               at.config.PaperTradingMode,
 		MinRiskReward:                  rcSnap.MinRiskReward,
 		MinPositionSizeUSD:             at.config.MinPositionSizeUSD,
-		DisableStrategyVFlatScanFilter: at.config.DisableStrategyVFlatScanFilter,
+		DisableStrategyVFlatScanFilter: !rcSnap.FlatScanEnabled,
 		PositionsUnconfirmed:           positionsUnconfirmed,
 		StopLossDistance:               rcSnap.StopLossDistance,                           // 从运行时配置读取
 		AutoTakeProfit:                 at.effectiveAutoTakeProfit(rcSnap.AutoTakeProfit), // 从运行时配置读取；StrategyV 使用专用档位
@@ -1718,6 +1723,9 @@ func (at *AutoTrader) buildTradingContext() (*decision.Context, error) {
 		ctx.PromptStrategy = at.promptStrategy
 	}
 
+	if ctx.PromptStrategy.Name() == "A" && rcSnap.FlatScanEnabled {
+		ctx.StrategyAScan = &at.strategyAScan
+	}
 	return ctx, nil
 }
 
