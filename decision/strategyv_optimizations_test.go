@@ -16,6 +16,8 @@ func TestStrategyVSystemPromptUsesOwnBTCDirectionAndCodeThresholds(t *testing.T)
 		"BTC/ETH 净ROI ≥3% 减仓30%",
 		"## other（其他可验证 setup，谨慎使用）",
 		"当前为实盘",
+		"突破当根只观察",
+		"单笔 risk_usd 不超过净值 0.45%",
 	} {
 		if !strings.Contains(prompt, want) {
 			t.Fatalf("StrategyV system prompt missing %q", want)
@@ -71,7 +73,7 @@ func TestStrategyVOtherSetupRequiresHigherBarAndSmallerRisk(t *testing.T) {
 	ctx := testStrategyVRiskContext(StrategyV{})
 	base := validStrategyVOpenDecision()
 	base.Reasoning = "setup_type=other; setup_logic=资金费率极端后挤空回补; why_now=放量收回; time_stop_minutes=30; invalidation_condition=跌破挤仓起点"
-	base.PositionSizeUSD = 500
+	base.PositionSizeUSD = 200
 
 	ok := base
 	if err := validateShortTermOpenRisk(&ok, ctx); err != nil {
@@ -91,7 +93,7 @@ func TestStrategyVOtherSetupRequiresHigherBarAndSmallerRisk(t *testing.T) {
 	}
 
 	tooRisky := base
-	tooRisky.PositionSizeUSD = 800
+	tooRisky.PositionSizeUSD = 400
 	tooRisky.RiskUSD = 0
 	if err := validateShortTermOpenRisk(&tooRisky, ctx); err == nil || !strings.Contains(err.Error(), "单笔风险过大") {
 		t.Fatalf("expected other-setup risk rejection, got %v", err)

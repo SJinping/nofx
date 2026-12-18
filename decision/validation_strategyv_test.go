@@ -21,6 +21,9 @@ func testStrategyVRiskContext(strategy PromptStrategy) *Context {
 				OpenInterest:  &market.OIData{Latest: 200000},
 				IntradaySeries: &market.IntradayData{
 					MidPrices: []float64{98, 99, 100},
+					Highs:     []float64{98.4, 99.4, 100.3},
+					Lows:      []float64{97.6, 98.6, 99.5},
+					Closes:    []float64{98, 99, 100},
 				},
 			},
 		},
@@ -39,12 +42,12 @@ func validStrategyVOpenDecision() Decision {
 		Symbol:          "SOLUSDT",
 		Action:          ActionOpenLong,
 		Leverage:        1,
-		PositionSizeUSD: 700,
+		PositionSizeUSD: 400,
 		StopLoss:        99,
 		TakeProfit:      104,
 		Confidence:      80,
-		RiskUSD:         8,
-		Reasoning:       "setup_type=breakout_momentum; why_now=放量突破; time_stop_minutes=30; invalidation_condition=跌回突破位",
+		RiskUSD:         4,
+		Reasoning:       "setup_type=trend_pullback; why_now=回踩后重新转强; time_stop_minutes=30; invalidation_condition=跌破回踩低点",
 	}
 }
 
@@ -104,12 +107,12 @@ func TestStrategyVRepricesNetRiskAtExecution(t *testing.T) {
 	ctx := testStrategyVRiskContext(StrategyV{})
 	ctx.AssumedTakerFeeRate, ctx.AssumedSlippageRate = .0005, .0004
 	d := validStrategyVOpenDecision()
-	d.PositionSizeUSD, d.RiskUSD = 840, 0
-	if err := validateShortTermOpenRisk(&d, ctx); err != nil || math.Abs(d.RiskUSD-9.912) > 1e-8 {
+	d.PositionSizeUSD, d.RiskUSD = 380, 0
+	if err := validateShortTermOpenRisk(&d, ctx); err != nil || math.Abs(d.RiskUSD-4.484) > 1e-8 {
 		t.Fatalf("snapshot risk=%f err=%v", d.RiskUSD, err)
 	}
-	if err := ValidateShortTermExecutionPrice(&d, ctx, 100.05); err == nil || !strings.Contains(err.Error(), "单笔风险过大") {
-		t.Fatalf("expected live risk > 10 USDT despite acceptable RR: %v", err)
+	if err := ValidateShortTermExecutionPrice(&d, ctx, 100.20); err == nil || !strings.Contains(err.Error(), "单笔风险过大") {
+		t.Fatalf("expected live risk above 0.45%% equity despite acceptable RR: %v", err)
 	}
 }
 
@@ -152,13 +155,18 @@ func TestStrategyVRejectsStaleShortBeforeOrder(t *testing.T) {
 		want    string
 	}{
 		{name: "valid setup", price: 100, trigger: 100.05},
-		{name: "stop too close", price: 100.15, want: "实时止损距离过近"},
+		{name: "stop too close", price: 100.30, want: "实时止损距离过近"},
 		{name: "breakout invalidated", price: 100.06, trigger: 100.05, want: "实时突破失效"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := testStrategyVRiskContext(StrategyV{})
 			d := validStrategyVOpenDecision()
-			d.Action, d.StopLoss, d.TakeProfit, d.TriggerPrice = ActionOpenShort, 100.5, 98, tc.trigger
+			d.PositionSizeUSD = 300
+			d.Action, d.StopLoss, d.TakeProfit, d.TriggerPrice = ActionOpenShort, 101.2, 96.5, tc.trigger
+			if tc.trigger > 0 {
+				d.Reasoning = "setup_type=breakout_momentum; why_now=确认K继续站稳突破位; time_stop_minutes=30; invalidation_condition=收回突破位"
+				d.Symbol = "SOLUSDT"
+			}
 			err := ValidateShortTermExecutionPrice(&d, ctx, tc.price)
 			if tc.want == "" && err != nil {
 				t.Fatalf("valid open rejected: %v", err)
@@ -167,5 +175,55 @@ func TestStrategyVRejectsStaleShortBeforeOrder(t *testing.T) {
 				t.Fatalf("expected %q, got %v", tc.want, err)
 			}
 		})
+	}
+}
+
+func TestStrategyVRejectsUnconfirmedBreakoutOpen(t *testing.T) {
+	ctx := testStrategyVRiskContext(StrategyV{})
+	md := ctx.MarketDataMap["SOLUSDT"]
+	d := validStrategyVOpenDecision()
+	d.Reasoning = "setup_type=breakout_momentum; why_now=放量突破; time_stop_minutes=30; invalidation_condition=跌回突破位"
+	d.TriggerPrice = 99.4
+
+	md.IntradaySeries.Closes = []float64{98.8, 99.0, 99.2, 99.6}
+	if err := validateShortTermOpenRisk(&d, ctx); err == nil || !strings.Contains(err.Error(), "突破当根只观察") {
+		t.Fatalf("expected first breakout close to be rejected, got %v", err)
+	}
+
+	md.IntradaySeries.Closes = []float64{98.8, 99.0, 99.6, 99.8}
+	if err := validateShortTermOpenRisk(&d, ctx); err != nil {
+		t.Fatalf("confirmed breakout should pass: %v", err)
+	}
+
+	md.IntradaySeries.Closes = []float64{98.8, 99.6, 99.3, 99.2}
+	if err := validateShortTermOpenRisk(&d, ctx); err == nil || !strings.Contains(err.Error(), "未站稳突破位") {
+		t.Fatalf("expected failed hold above trigger to be rejected, got %v", err)
+	}
+
+	d.TriggerPrice = 0
+	md.IntradaySeries.Closes = []float64{98.8, 99.0, 99.6, 99.8}
+	if err := validateShortTermOpenRisk(&d, ctx); err == nil || !strings.Contains(err.Error(), "trigger_price") {
+		t.Fatalf("expected missing trigger_price rejection, got %v", err)
+	}
+}
+
+func TestStrategyVMajorNotionalCap(t *testing.T) {
+	ctx := testStrategyVRiskContext(StrategyV{})
+	ctx.MarketDataMap["BTCUSDT"] = &market.Data{
+		Symbol:        "BTCUSDT",
+		CurrentPrice:  100,
+		IntradayATR14: 0.2,
+		IntradaySeries: &market.IntradayData{
+			MidPrices: []float64{99, 99.5, 100},
+			Closes:    []float64{99, 99.5, 100},
+		},
+	}
+	d := validStrategyVOpenDecision()
+	d.Symbol = "BTCUSDT"
+	d.PositionSizeUSD = 1200
+	d.StopLoss = 99.6
+	d.TakeProfit = 102
+	if err := validateShortTermOpenRisk(&d, ctx); err == nil || !strings.Contains(err.Error(), "名义仓位过大") {
+		t.Fatalf("expected BTC notional cap rejection, got %v", err)
 	}
 }

@@ -16,8 +16,8 @@ const (
 	shortTermMinConfidenceCautious   = 75
 	shortTermMinConfidenceDefensive  = 85
 	shortTermMaxMarginForNewPosition = 70.0
-	shortTermMaxRiskPctPerTrade      = 1.0
-	shortTermMajorMaxNotionalEquity  = 2.0
+	shortTermMaxRiskPctPerTrade      = 0.45
+	shortTermMajorMaxNotionalEquity  = 1.0
 	shortTermDefaultMinOIValueM      = 50.0
 	shortTermHardStopLossPct         = -2.5
 	shortTermTimeStopMinutes         = 90.0
@@ -26,10 +26,10 @@ const (
 	shortTermMinChaseMovePct         = 0.001
 	shortTermMinAbsoluteMovePct      = 0.002
 
-	shortTermMajorMinStopPct       = 0.0012
-	shortTermMajorMinStopATR       = 0.30
-	shortTermAltMinStopPct         = 0.0020
-	shortTermAltMinStopATR         = 0.40
+	shortTermMajorMinStopPct       = 0.0030
+	shortTermMajorMinStopATR       = 0.80
+	shortTermAltMinStopPct         = 0.0050
+	shortTermAltMinStopATR         = 1.00
 	shortTermMajorMaxStopPct       = 0.0060
 	shortTermMajorMaxStopATR       = 1.50
 	shortTermAltMaxStopPct         = 0.0100
@@ -40,7 +40,7 @@ const (
 	shortTermMinHoldMinutes = 8
 
 	shortTermOtherSetupConfidenceBonus = 5
-	shortTermOtherSetupMaxRiskPct      = 0.5
+	shortTermOtherSetupMaxRiskPct      = 0.25
 )
 
 var (
@@ -49,7 +49,7 @@ var (
 )
 
 // ShortTermAutoTakeProfitConfig 是 StrategyV 专用的自动止盈/trailing 档位。
-// 阈值为净ROI%（价格变动%×杠杆-往返成本%），按 V 的 0.12%–1.0% 短线止损尺度设计；
+// 阈值为净ROI%（价格变动%×杠杆-往返成本%），按 V 抬高后的短线止损尺度设计；
 // trailing 距离必须小于 V 的最大初始止损，避免 TP2 后回吐超过初始风险。
 func ShortTermAutoTakeProfitConfig() AutoTakeProfitConfig {
 	return AutoTakeProfitConfig{
@@ -224,6 +224,9 @@ func validateShortTermOpenRisk(d *Decision, ctx *Context) error {
 	if err := validateShortTermStopGeometry(d, md); err != nil {
 		return err
 	}
+	if err := validateShortTermBreakoutConfirmation(d, md); err != nil {
+		return err
+	}
 
 	if !isShortTermMajorSymbol(d.Symbol) && md.OpenInterest != nil && md.CurrentPrice > 0 {
 		minOIM := ctx.MinOIValueMillions
@@ -247,6 +250,52 @@ func validateShortTermOpenRisk(d *Decision, ctx *Context) error {
 	}
 
 	return checkShortTermRiskBudget(d, ctx, md.CurrentPrice)
+}
+
+// validateShortTermBreakoutConfirmation requires a prior closed-bar breakout and
+// a later closed bar that still holds beyond the trigger. The first breakout
+// close is watch-only so entries are not placed on the noisiest candle.
+func validateShortTermBreakoutConfirmation(d *Decision, md *market.Data) error {
+	if d == nil || shortTermSetupType(d) != "breakout_momentum" {
+		return nil
+	}
+	if d.Action != ActionOpenLong && d.Action != ActionOpenShort {
+		return nil
+	}
+	if !(d.TriggerPrice > 0) {
+		return fmt.Errorf("StrategyV breakout_momentum 开仓必须提供 trigger_price")
+	}
+	if md == nil || md.IntradaySeries == nil {
+		return fmt.Errorf("StrategyV breakout_momentum 缺少已闭合3m序列，禁止在突破当根开仓")
+	}
+	closes := md.IntradaySeries.Closes
+	n := len(closes)
+	if n < 3 {
+		return fmt.Errorf("StrategyV breakout_momentum 已闭合K线不足，需等待突破后的确认K")
+	}
+
+	level := d.TriggerPrice
+	last := closes[n-1]
+	heldBeyond := (d.Action == ActionOpenLong && last > level) || (d.Action == ActionOpenShort && last < level)
+	if !heldBeyond {
+		return fmt.Errorf("StrategyV breakout_momentum 最新闭合K线未站稳突破位 %.8f，禁止开仓", level)
+	}
+
+	priorBreak := false
+	for i := 0; i < n-1; i++ {
+		if d.Action == ActionOpenLong && closes[i] > level {
+			priorBreak = true
+			break
+		}
+		if d.Action == ActionOpenShort && closes[i] < level {
+			priorBreak = true
+			break
+		}
+	}
+	if !priorBreak {
+		return fmt.Errorf("StrategyV breakout_momentum 突破当根只观察，需等待后续闭合K线站稳或回踩确认后再开仓")
+	}
+	return nil
 }
 
 // shortTermSetupType 优先取结构化字段，其次从 reasoning 的 setup_type=xxx 解析。

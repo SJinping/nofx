@@ -28,9 +28,9 @@ func TestValidateShortTermStopGeometryRejectsLargeAutomaticWidening(t *testing.T
 	d := &Decision{
 		Symbol:   "SOLUSDT",
 		Action:   ActionOpenLong,
-		StopLoss: 99.6,
+		StopLoss: 99.0,
 		Reasoning: "setup_type=trend_pullback; why_now=reclaim; time_stop_minutes=30；" +
-			"止损距离自适应调整：SL 99.8000→99.6000，仓位 700.00→350.00 USDT，保持原始名义风险不变（距离 0.2000→0.4000）",
+			"止损距离自适应调整：SL 99.4000→99.0000，仓位 700.00→420.00 USDT，保持原始名义风险不变（距离 0.6000→1.0000）",
 	}
 	md := &market.Data{CurrentPrice: 100, IntradayATR14: 1}
 
@@ -44,9 +44,9 @@ func TestValidateShortTermStopGeometryAllowsSmallAdjustment(t *testing.T) {
 	d := &Decision{
 		Symbol:   "SOLUSDT",
 		Action:   ActionOpenLong,
-		StopLoss: 99.6,
+		StopLoss: 99.0,
 		Reasoning: "setup_type=trend_pullback; why_now=reclaim; time_stop_minutes=30；" +
-			"止损距离自适应调整：SL 99.6900→99.6000，仓位 700.00→542.50 USDT，保持原始名义风险不变（距离 0.3100→0.4000）",
+			"止损距离自适应调整：SL 99.2000→99.0000，仓位 700.00→560.00 USDT，保持原始名义风险不变（距离 0.8000→1.0000）",
 	}
 	md := &market.Data{CurrentPrice: 100, IntradayATR14: 1}
 

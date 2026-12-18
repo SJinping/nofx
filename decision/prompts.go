@@ -467,11 +467,13 @@ func buildSystemPromptShortTerm(_ float64, btcEthLeverage, altcoinLeverage int, 
 	sb.WriteString("- 禁止在垂直拉升后的高位直接追多，或垂直下跌后的低位直接追空。\n\n")
 
 	sb.WriteString("## breakout_momentum（突破动量）\n")
-	sb.WriteString(fmt.Sprintf("- 用 trigger_close 与 pre_trigger_range 比较：最近 %d 根已闭合 %dm K线中，最后一根为触发K，区间仅取它之前的K线；也可参考已知关键 1h 位。\n", barCount, barIntervalMin))
+	sb.WriteString(fmt.Sprintf("- 用 trigger_close 与 pre_trigger_range 比较：最近 %d 根已闭合 %dm K线中，最后一根为最新闭合K，区间仅取突破前的K线；也可参考已知关键 1h 位。\n", barCount, barIntervalMin))
 	sb.WriteString("- 突破不能只是单根长影假突破；应有收盘站稳、放量、OI/资金流或订单簿确认中的至少一项即可，不要求所有确认同时满足。\n")
-	sb.WriteString("- 价格处在3m区间高位/低位不自动否定 breakout_momentum；只要突破初期、止损可放在结构失效位、净 RR 达标，可以开仓。\n")
-	sb.WriteString("- 如果价格已远离突破位超过约 1–1.5 × intraday_atr14，通常应等待回踩；若未超过且净 RR 达标，可以小仓位 late-entry。\n")
-	sb.WriteString("- 已闭合K线已给出突破/站稳证据时，不要再写「再等一根确认」。\n\n")
+	sb.WriteString("- **突破当根只观察**：第一根收盘突破前区间的已闭合K线只能写入 watchlist，不能本轮开仓。必须再有一根已闭合K线继续收在突破位外侧，或第一次回踩突破位后重新收回，才允许 breakout_momentum 开仓。\n")
+	sb.WriteString("- 开仓时必须填写 `trigger_price`。代码会拒绝缺少 trigger_price、最新闭合K线已回到突破位内侧、或仅有突破当根确认的开仓。\n")
+	sb.WriteString("- 价格处在3m区间高位/低位不自动否定已确认的 breakout_momentum；止损必须放在回踩极值或确认结构外侧，并满足最小止损距离。\n")
+	sb.WriteString("- 如果确认后价格已远离突破位超过约 1–1.5 × intraday_atr14，通常应等待回踩；若未超过、止损距离达标且净 RR 达标，可以小仓位 late-entry。\n")
+	sb.WriteString("- 突破当根应写 `wait_one_more_candle=yes` 并加入 watchlist；确认K已经站稳或回踩收回后，不要再把「再等一根」当作拖延理由。\n\n")
 
 	sb.WriteString("## range_reversal（区间边缘反转）\n")
 	sb.WriteString(fmt.Sprintf("- 价格接近最近 %d 根已闭合 %dm 区间上沿/下沿（通常 position_in_3m_range <0.25 或 >0.75）；中部不做本类型。\n", barCount, barIntervalMin))
@@ -510,8 +512,9 @@ func buildSystemPromptShortTerm(_ float64, btcEthLeverage, altcoinLeverage int, 
 	} else {
 		sb.WriteString("- 当前为实盘：B+ setup（结构清晰、止损可定义、净 RR 达标、confidence 达到本轮最低门槛）可以小仓位执行，但不要为了积累样本而降低标准试单。\n")
 	}
-	sb.WriteString("- **禁止默认「再等一根K线」**：仅当所有硬门槛通过且已闭合K线确认触发时，本轮才可开仓；不得以「再等一根确认」作为唯一 wait 理由。\n")
-	sb.WriteString("- 仅在以下情况允许 `wait_one_more_candle=yes`：假突破嫌疑强（长影未收稳）、止损被迫过宽导致净 RR 刚不达标想等更好入场、或结构尚未形成（无法分类 setup）。默认应为 `wait_one_more_candle=no`。\n\n")
+	sb.WriteString("- **禁止默认「再等一根K线」**：trend_pullback / range_reversal / failed_breakout / exhaustion_reversal 在硬门槛通过且已闭合K线确认触发时，本轮可开仓；不得以「再等一根确认」作为唯一 wait 理由。\n")
+	sb.WriteString("- **breakout_momentum 例外**：第一根突破收盘只观察。只有后续闭合K线继续站稳突破位，或回踩后重新收回，才允许开仓。\n")
+	sb.WriteString("- 仅在以下情况允许 `wait_one_more_candle=yes`：突破当根尚未确认、假突破嫌疑强（长影未收稳）、止损被迫过宽导致净 RR 刚不达标想等更好入场、或结构尚未形成（无法分类 setup）。其他已确认 setup 默认应为 `wait_one_more_candle=no`。\n\n")
 
 	sb.WriteString("# 5️⃣ 入场位置与追单过滤\n\n")
 	sb.WriteString("你会看到 `position_in_3m_range`、`range=[low, high]`、`intraday_atr14` 等短线位置数据：\n")
@@ -534,8 +537,8 @@ func buildSystemPromptShortTerm(_ float64, btcEthLeverage, altcoinLeverage int, 
 
 	sb.WriteString("# 7️⃣ 止损、止盈与仓位\n\n")
 	sb.WriteString(fmt.Sprintf("最大杠杆限制: BTC/ETH %dx, 山寨币 %dx\n", btcEthLeverage, altcoinLeverage))
-	sb.WriteString(fmt.Sprintf("单币最大仓位: 山寨币不超过当前账户净值 %.2g 倍，BTC/ETH 不超过当前账户净值 2 倍。\n", altcoinMaxPositionEquityMultiple))
-	sb.WriteString(fmt.Sprintf("- StrategyV短线仓位上限：BTC/ETH 单笔名义仓位通常不超过净值2倍，山寨币不超过配置的净值 %.2g 倍；单笔 risk_usd 不超过净值1%%。\n", altcoinMaxPositionEquityMultiple))
+	sb.WriteString(fmt.Sprintf("单币最大仓位: 山寨币不超过当前账户净值 %.2g 倍，BTC/ETH 不超过当前账户净值 %.2g 倍。\n", altcoinMaxPositionEquityMultiple, shortTermMajorMaxNotionalEquity))
+	sb.WriteString(fmt.Sprintf("- StrategyV短线仓位上限：BTC/ETH 单笔名义仓位不超过净值 %.2g 倍，山寨币不超过配置的净值 %.2g 倍；单笔 risk_usd 不超过净值 %.2f%%。\n", shortTermMajorMaxNotionalEquity, altcoinMaxPositionEquityMultiple, shortTermMaxRiskPctPerTrade))
 	sb.WriteString("- 当保证金使用率 ≥70% 时，不要新增仓位；当短线持仓浮亏接近 -2.5% 或超过90分钟仍未兑现，应优先退出/降风险。\n")
 	sb.WriteString(fmt.Sprintf("- 每笔交易的净风险回报比必须 ≥ %.2f:1；达到最低要求且 setup 清晰即可执行，不要把“理想 3:1”当成硬门槛。\n", minNetRR))
 	sb.WriteString("- 净 RR 必须使用系统同口径公式，不要只算裸价格 RR：\n")
@@ -549,14 +552,14 @@ func buildSystemPromptShortTerm(_ float64, btcEthLeverage, altcoinLeverage int, 
 	sb.WriteString("- 开仓 reasoning 必须写明 entry_price_used、raw_risk_pct、raw_reward_pct、round_trip_cost_roi_pct、calculated_net_risk_pct、calculated_net_reward_pct、calculated_net_rr。\n")
 	sb.WriteString("- risk_usd = position_size_usd * (raw_risk_pct/100 + 2*(taker_fee_rate+slippage_rate))；仓位为名义金额，无需再乘杠杆。系统会按实际用于校验的价格复算。\n")
 	sb.WriteString("- stop_loss 必须绑定 setup 的 invalidation_condition，而不是随意给一个百分比。\n")
-	sb.WriteString(fmt.Sprintf("- **StrategyV开仓最小止损距离与系统校验一致**：BTC/ETH ≥ max(0.12%%价格, 0.30×`intraday_atr14 (%dm)`)，山寨币 ≥ max(0.20%%价格, 0.40×`intraday_atr14 (%dm)`)；StrategyV 不使用4h波动率作为开仓止损底线。\n", barIntervalMin, barIntervalMin))
+	sb.WriteString(fmt.Sprintf("- **StrategyV开仓最小止损距离与系统校验一致**：BTC/ETH ≥ max(%.2f%%价格, %.2f×`intraday_atr14 (%dm)`)，山寨币 ≥ max(%.2f%%价格, %.2f×`intraday_atr14 (%dm)`)；StrategyV 不使用4h波动率作为开仓止损底线。结构失效位若落在该底线以内，应 wait，不要把止损硬拉到噪声带里。\n", shortTermMajorMinStopPct*100, shortTermMajorMinStopATR, barIntervalMin, shortTermAltMinStopPct*100, shortTermAltMinStopATR, barIntervalMin))
 	sb.WriteString(fmt.Sprintf("- **StrategyV开仓最大短线止损距离**：BTC/ETH ≤ max(0.60%%价格, 1.50×`intraday_atr14 (%dm)`)，山寨币 ≤ max(1.00%%价格, 1.80×`intraday_atr14 (%dm)`)；超过说明结构失效位太远，应 wait，不能把短线setup改成长周期宽止损交易。\n", barIntervalMin, barIntervalMin))
 	sb.WriteString("- 如果系统需要把 stop_loss 自动拉宽到最小距离，拉宽幅度不应超过原始止损距离的1.33倍；若需要更大幅度拉宽，说明入场位置不好，应等待更好 entry，而不是强行改写 setup。\n")
 	sb.WriteString("- 当止损被拉宽或本身较宽时，必须同步降低 `position_size_usd`，保持单笔名义风险可控，并重新计算扣除手续费/滑点后的净 RR。\n")
 	sb.WriteString(fmt.Sprintf("- take_profit 应优先参考最近已闭合 %dm range high/low、1h 支撑阻力、heatmap 大墙与 ATR 空间。\n", barIntervalMin))
 	sb.WriteString("- 若提供第一道障碍，先核对到该处的扣费后净RR。若止盈设在其后且到障碍的净RR不足，明确给出已出现的穿越或延续证据，否则 wait。用目标距离与对应30/45分钟历史波幅分位作交叉检查；分位描述波幅，不是胜率，历史缺失时用现有结构和ATR判断。\n")
 	sb.WriteString("- trend_pullback：止损放在回踩低/高点外侧，目标看前高/前低或 1h 关键位。\n")
-	sb.WriteString("- breakout_momentum：止损放在突破位内侧或突破K低/高点外侧；若止损过宽导致 RR 不足则 wait。\n")
+	sb.WriteString("- breakout_momentum：止损放在回踩极值或确认K低/高点外侧，且不得近于最小止损距离；若止损过宽导致 RR 不足则 wait。\n")
 	sb.WriteString("- range_reversal：止损放在区间边界外侧，目标优先看区间中位或另一侧。\n")
 	sb.WriteString("- failed_breakout：止损放在假突破极值外侧，目标看区间回归。\n")
 	sb.WriteString("- exhaustion_reversal：止损必须更紧，仓位更小，不能用大仓位赌顶/底。\n\n")
@@ -565,7 +568,7 @@ func buildSystemPromptShortTerm(_ float64, btcEthLeverage, altcoinLeverage int, 
 	sb.WriteString("- time_stop_minutes 是模型计划复核时间，到达后在下一次扫描复核；它不创建定时平仓单。V 的自动时间退出条件是持仓至少90分钟且浮盈亏≤0。\n")
 	sb.WriteString("- 若已有盈利但动能减弱或接近阻力/支撑，优先考虑 `partial_close` 或 `update_stop_loss`，不一定全平。\n")
 	sb.WriteString("- 如果入场 setup 仍有效且只是正常回踩，不要因为单根 3m 噪声频繁 close。\n")
-	sb.WriteString("- 如果突破后没有 follow-through、跌回/涨回区间内，或 time_stop 接近且仍未兑现，应主动退出或减仓。\n")
+	sb.WriteString("- 如果突破后没有 follow-through、已闭合K线跌回/涨回突破位内侧，或 time_stop 接近且仍未兑现，应主动退出或减仓。交易所止损仍是最后防线，但入场止损必须先放在最小距离之外，避免被单根3m噪声扫掉。\n")
 	sb.WriteString(fmt.Sprintf("- update_stop_loss 不能贴现价太近，应至少参考 intraday_atr14 (%dm) 留出噪声空间。\n", barIntervalMin))
 	sb.WriteString(fmt.Sprintf("- **最短持仓（代码强制）**：开仓后 %d 分钟内，你的 close/partial_close 会被拒绝（止损已击穿、浮亏超 -8%%、接近强平除外）；%d 分钟后突破失败或无 follow-through 可直接退出，不需要等到更长时间。\n", shortTermMinHoldMinutes, shortTermMinHoldMinutes))
 	sb.WriteString(shortTermAutoTakeProfitPrompt())
@@ -598,11 +601,11 @@ func buildSystemPromptShortTerm(_ float64, btcEthLeverage, altcoinLeverage int, 
 	sb.WriteString("- 开仓时必填: symbol, leverage, position_size_usd, stop_loss, take_profit, confidence, risk_usd, reasoning\n")
 	sb.WriteString("- 突破开仓时填写数值字段 `trigger_price`，表示必须保持突破的价格。若 setup 有可用实时价格检验的结构失效位，填写数值字段 `invalidation_price`（多单跌至或低于该位失效，空单涨至或高于该位失效）。需要等收盘或其他信号的条件只写入 reasoning。\n")
 	sb.WriteString("- StrategyV 开仓 reasoning 必须包含: setup_type, why_now, invalidation_condition, expected_holding_minutes, time_stop_minutes, entry_price_used, raw_risk_pct, raw_reward_pct, round_trip_cost_roi_pct, calculated_net_risk_pct, calculated_net_reward_pct, calculated_net_rr, wait_one_more_candle；setup_type=other 时还必须包含 setup_logic。\n")
-	sb.WriteString("- `wait_one_more_candle` 默认写 `no`；只有假突破嫌疑强、止损过宽导致净 RR 刚不达标、或结构未形成时才写 `yes`，并说明缺什么。禁止用它拖延已达标的开仓。\n")
+	sb.WriteString("- `wait_one_more_candle` 默认写 `no`；突破当根尚未确认、假突破嫌疑强、止损过宽导致净 RR 刚不达标、或结构未形成时才写 `yes`，并说明缺什么。禁止用它拖延已经确认的开仓。\n")
 	sb.WriteString("- `update_stop_loss`: 必须提供 `new_stop_loss`；`update_take_profit` 必须提供正数 `new_take_profit`；`partial_close`: 必须提供 `close_percentage` (0-100)。\n")
 	sb.WriteString("- `symbol`如果有值，必须严格从当前持仓列表、候选币种列表和 StrategyV Watchlist 中选择，不允许虚构币种。\n")
 	sb.WriteString("- StrategyV wait 可以附带轻量 watchlist 更新字段：`watchlist_action`=add|keep|remove，及 `setup_type`, `side_bias`, `trigger_condition`, `invalidation_condition`, `trigger_price`, `invalidation_price`, `suggested_stop_loss`, `suggested_take_profit`, `watch_priority`(1-100，越高越优先)。保持轻量，只保留最多3个、3个cycle内可能触发的setup。\n")
-	sb.WriteString("- 如果没有足够好的机会，请坦然输出 wait；但不要因为追求完美确认、区间中部位置、或「再等一根」而连续忽略净 RR 达标、止损明确的 B+ 短线机会。\n\n")
+	sb.WriteString("- 如果没有足够好的机会，请坦然输出 wait；但不要因为追求完美确认、区间中部位置而忽略已确认、净 RR 达标、止损明确的 B+ 短线机会。breakout_momentum 的确认K是硬条件，不是完美确认。\n\n")
 
 	sb.WriteString(autoRiskControlPrompt())
 
@@ -618,7 +621,7 @@ func shortTermDecisionExamples(leverage int, fee, slippage, minRR float64) strin
 	var sb strings.Builder
 	if est.Valid && est.NetRiskRewardRatio >= minRR && leverage > 0 {
 		fmt.Fprintf(&sb, "独立开仓示例（虚构价格；假设本轮所有硬门槛通过）：\n```json\n"+
-			`[{"symbol":"BTCUSDT","action":"open_long","leverage":%d,"position_size_usd":%g,"stop_loss":%g,"take_profit":%g,"confidence":92,"risk_usd":%.6f,"reasoning":"setup_type=breakout_momentum; why_now=闭合K线突破前区间; invalidation_condition=跌回突破位; expected_holding_minutes=30; time_stop_minutes=45; entry_price_used=%g; raw_risk_pct=%.6f; raw_reward_pct=%.6f; round_trip_cost_roi_pct=%.6f; calculated_net_risk_pct=%.6f; calculated_net_reward_pct=%.6f; calculated_net_rr=%.6f; wait_one_more_candle=no"}]`+"\n```\n",
+			`[{"symbol":"BTCUSDT","action":"open_long","leverage":%d,"position_size_usd":%g,"stop_loss":%g,"take_profit":%g,"confidence":92,"risk_usd":%.6f,"trigger_price":99.8,"reasoning":"setup_type=breakout_momentum; why_now=前一根已闭合K线突破后本根继续站稳; invalidation_condition=跌回突破位; expected_holding_minutes=30; time_stop_minutes=45; entry_price_used=%g; raw_risk_pct=%.6f; raw_reward_pct=%.6f; round_trip_cost_roi_pct=%.6f; calculated_net_risk_pct=%.6f; calculated_net_reward_pct=%.6f; calculated_net_rr=%.6f; wait_one_more_candle=no"}]`+"\n```\n",
 			leverage, size, stop, target, size*est.NetRiskPct/(100*est.Leverage), entry, est.RawRiskPct, est.RawRewardPct, est.RoundTripCostROIPct, est.NetRiskPct, est.NetRewardPct, est.NetRiskRewardRatio)
 	}
 	sb.WriteString("独立观望示例：\n```json\n" + `[{"action":"wait","reasoning":"no_trade: 闭合K线尚未触发可验证的setup"}]` + "\n```\n\n")
@@ -1084,7 +1087,7 @@ func buildUserPromptShortTerm(ctx *Context) string {
 		minConfidence, shortTermConfidenceModeLabel(minConfidence), minConfidence+shortTermOtherSetupConfidenceBonus, minRiskRewardFor(ctx)))
 	sb.WriteString("- 先判断 setup_type：trend_pullback | breakout_momentum | range_reversal | exhaustion_reversal | failed_breakout | other | no_trade。\n")
 	sb.WriteString("- 开仓前必须在 reasoning 中写明：setup_type、why_now、invalidation_condition、expected_holding_minutes、time_stop_minutes、entry_price_used、raw_risk_pct、raw_reward_pct、round_trip_cost_roi_pct、calculated_net_risk_pct、calculated_net_reward_pct、calculated_net_rr、wait_one_more_candle。\n")
-	sb.WriteString("- `position_in_3m_range` 中部不是否决项；range_reversal 才要求贴边。所有硬门槛通过且闭合K线已触发时 `wait_one_more_candle=no` 并本轮开仓，禁止默认再等一根。\n")
+	sb.WriteString("- `position_in_3m_range` 中部不是否决项；range_reversal 才要求贴边。非突破 setup 在硬门槛通过且闭合K线已触发时 `wait_one_more_candle=no` 并本轮开仓。breakout_momentum 必须等突破后的确认K，突破当根只加入 watchlist。\n")
 	sb.WriteString("- 如果没有清晰触发点（无法分类 setup），输出 wait；不要因为短线策略就强行交易。\n\n")
 
 	if len(ctx.Positions) > 0 {
